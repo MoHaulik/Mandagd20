@@ -1,0 +1,907 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>LærbarXR Builder</title>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
+<style>
+*{margin:0;padding:0;box-sizing:border-box}
+:root{
+  --bg:#0a0a0a;--surface:#1a1a1a;--border:#333;--text:#fff;
+  --accent:#6366f1;--green:#10b981;--red:#ef4444;--muted:#888;
+}
+body{font-family:system-ui;background:var(--bg);color:var(--text);height:100vh;overflow:hidden}
+
+/* Layout */
+.app{display:flex;height:100vh}
+.panel{width:380px;background:var(--surface);border-right:1px solid var(--border);display:flex;flex-direction:column}
+.canvas-wrap{flex:1;position:relative;overflow:hidden}
+.canvas{width:100%;height:100%;position:relative;background:radial-gradient(circle,#111,#000)}
+
+/* Panel Sections */
+.panel-header{padding:20px;border-bottom:1px solid var(--border)}
+.panel-header h1{font-size:18px;font-weight:500;margin-bottom:8px}
+.panel-tools{padding:12px;border-bottom:1px solid var(--border);display:flex;gap:8px}
+.panel-content{flex:1;overflow-y:auto;padding:12px}
+.panel-footer{padding:12px;border-top:1px solid var(--border)}
+
+/* Node Inspector - Only shown when node selected */
+.inspector{display:none;animation:slideIn 0.3s ease}
+.inspector.active{display:block}
+@keyframes slideIn{from{opacity:0;transform:translateX(-10px)}to{opacity:1;transform:translateX(0)}}
+
+/* Inputs & Controls */
+.btn{background:var(--accent);border:none;border-radius:6px;padding:8px 16px;color:#fff;cursor:pointer;font-size:12px;transition:all 0.2s}
+.btn:hover{transform:translateY(-1px);box-shadow:0 4px 12px rgba(99,102,241,0.3)}
+.btn.secondary{background:transparent;border:1px solid var(--border)}
+.btn.mini{padding:4px 8px;font-size:11px}
+.btn.danger{background:var(--red)}
+.btn:disabled{opacity:0.5;cursor:not-allowed}
+
+input,textarea,select{width:100%;background:#000;border:1px solid var(--border);border-radius:4px;padding:8px;color:var(--text);font-size:12px}
+label{display:block;margin:8px 0 4px;font-size:11px;color:var(--muted);text-transform:uppercase;letter-spacing:0.5px}
+
+.field-group{background:rgba(255,255,255,0.02);border:1px solid var(--border);border-radius:8px;padding:12px;margin:12px 0}
+.field-group h3{font-size:12px;margin-bottom:8px;color:var(--accent)}
+
+/* Nodes */
+.node{position:absolute;width:140px;height:140px;border-radius:20px;background:var(--surface);
+  border:2px solid var(--border);cursor:move;transition:all 0.2s;overflow:hidden}
+.node:hover{transform:scale(1.05);border-color:var(--accent)}
+.node.selected{border-color:var(--accent);box-shadow:0 0 0 3px rgba(99,102,241,0.2),0 8px 24px rgba(0,0,0,0.5)}
+.node.start{border-color:var(--green)}
+
+.node-thumb{position:absolute;inset:0;background-size:cover;background-position:center;opacity:0.7}
+.node-overlay{position:absolute;inset:0;background:linear-gradient(to top,rgba(0,0,0,0.8),transparent);
+  display:flex;flex-direction:column;justify-content:flex-end;padding:10px}
+.node-title{font-size:11px;font-weight:500;margin-bottom:2px}
+.node-type{font-size:9px;color:var(--muted);text-transform:uppercase}
+.node-badges{position:absolute;top:8px;right:8px;display:flex;gap:4px}
+.badge{background:var(--accent);padding:2px 6px;border-radius:4px;font-size:9px}
+
+/* Content Chips */
+.content-chips{display:flex;gap:4px;flex-wrap:wrap;margin-top:8px}
+.chip{background:rgba(255,255,255,0.1);border:1px solid var(--border);padding:2px 6px;border-radius:4px;font-size:10px}
+
+/* Connections */
+.connection{position:absolute;pointer-events:none;z-index:1}
+.connection path{fill:none;stroke:var(--border);stroke-width:2;opacity:0.5}
+.connection.correct path{stroke:var(--green)}
+.connection.incorrect path{stroke:var(--red)}
+.connection.cue path{stroke:var(--accent);stroke-dasharray:5,5}
+
+/* Add Node Menu */
+.add-menu{position:absolute;bottom:20px;right:20px;z-index:100}
+.add-btn{width:56px;height:56px;border-radius:50%;background:var(--accent);border:none;color:#fff;
+  font-size:24px;cursor:pointer;box-shadow:0 8px 24px rgba(99,102,241,0.4);transition:all 0.3s}
+.add-btn:hover{transform:rotate(90deg) scale(1.1)}
+.add-options{position:absolute;bottom:70px;right:0;display:none;flex-direction:column;gap:8px}
+.add-options.show{display:flex}
+.add-opt{background:var(--surface);border:1px solid var(--border);padding:8px 12px;
+  border-radius:8px;white-space:nowrap;cursor:pointer;font-size:11px}
+.add-opt:hover{background:var(--accent);border-color:var(--accent)}
+
+/* Quick Actions */
+.quick-actions{display:flex;gap:8px;margin-top:8px}
+.action-btn{flex:1;padding:6px;border:1px solid var(--border);border-radius:4px;
+  background:transparent;color:var(--text);font-size:11px;cursor:pointer}
+.action-btn:hover{background:rgba(255,255,255,0.05);border-color:var(--accent)}
+
+/* Media Grid */
+.media-grid{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-top:8px}
+.media-item{aspect-ratio:16/9;background:#000;border:1px solid var(--border);border-radius:4px;
+  position:relative;overflow:hidden;cursor:pointer}
+.media-item img{width:100%;height:100%;object-fit:cover}
+.media-item.selected{border-color:var(--accent)}
+.media-remove{position:absolute;top:4px;right:4px;background:var(--red);border:none;
+  color:#fff;width:20px;height:20px;border-radius:50%;cursor:pointer;font-size:10px}
+
+/* Timeline */
+.timeline{background:#000;border:1px solid var(--border);border-radius:8px;padding:8px;margin-top:8px}
+.timeline-bar{height:4px;background:var(--border);border-radius:2px;position:relative;margin:8px 0}
+.cue-marker{position:absolute;width:8px;height:8px;background:var(--accent);border-radius:50%;
+  top:-2px;cursor:pointer}
+.cue-marker:hover{transform:scale(1.3)}
+
+/* Modal */
+.modal{position:fixed;inset:0;background:rgba(0,0,0,0.8);display:none;align-items:center;justify-content:center;z-index:1000}
+.modal.show{display:flex}
+.modal-content{background:var(--surface);border:1px solid var(--border);border-radius:12px;
+  padding:24px;max-width:600px;max-height:80vh;overflow:auto}
+
+/* Choice Builder */
+.choices-list{display:flex;flex-direction:column;gap:8px;margin-top:8px}
+.choice-item{background:#000;border:1px solid var(--border);border-radius:6px;padding:8px;
+  display:flex;align-items:center;gap:8px}
+.choice-item input[type="checkbox"]{width:auto;margin-right:4px}
+.choice-item input[type="text"]{flex:1}
+.choice-remove{background:var(--red);border:none;color:#fff;padding:4px 8px;
+  border-radius:4px;cursor:pointer;font-size:10px}
+
+/* Status */
+.status{position:fixed;bottom:20px;left:50%;transform:translateX(-50%);
+  background:var(--surface);border:1px solid var(--accent);padding:10px 20px;
+  border-radius:8px;display:none;z-index:1001}
+.status.show{display:block}
+</style>
+</head>
+<body>
+<div class="app">
+  <div class="panel">
+    <div class="panel-header">
+      <h1>LærbarXR Builder</h1>
+      <input id="projectTitle" placeholder="Project title..." value="My Scenario">
+    </div>
+    
+    <div class="panel-tools">
+      <button class="btn secondary mini" onclick="App.preview()">Preview</button>
+      <button class="btn secondary mini" onclick="App.save()">Save</button>
+      <button class="btn secondary mini" onclick="App.load()">Load</button>
+      <input type="file" id="loader" accept=".lxr" style="display:none" onchange="App.loadFile(event)">
+    </div>
+    
+    <div class="panel-content">
+      <!-- Dynamic inspector content appears here -->
+      <div id="inspector" class="inspector"></div>
+      
+      <!-- Default view when nothing selected -->
+      <div id="defaultView">
+        <div class="field-group">
+          <h3>Quick Start</h3>
+          <p style="font-size:11px;color:var(--muted);margin-bottom:12px">
+            Click + to add nodes. Connect them by setting targets. Each node can have media, text, and questions.
+          </p>
+          <button class="btn" style="width:100%" onclick="App.addNode('video')">Add First Video Node</button>
+        </div>
+        
+        <div class="field-group">
+          <h3>Assets</h3>
+          <div class="quick-actions">
+            <input type="file" id="videoFiles" accept="video/mp4" multiple style="display:none" onchange="App.addVideos(event)">
+            <input type="file" id="imageFiles" accept="image/*" multiple style="display:none" onchange="App.addImages(event)">
+            <button class="action-btn" onclick="document.getElementById('videoFiles').click()">+ Videos</button>
+            <button class="action-btn" onclick="document.getElementById('imageFiles').click()">+ Images</button>
+          </div>
+          <div id="assetList" style="margin-top:8px;font-size:10px;color:var(--muted)"></div>
+        </div>
+      </div>
+    </div>
+    
+    <div class="panel-footer">
+      <button class="btn" style="width:100%" onclick="App.export()">Export WebXR Package</button>
+    </div>
+  </div>
+  
+  <div class="canvas-wrap">
+    <div id="canvas" class="canvas"></div>
+    
+    <div class="add-menu">
+      <div id="addOptions" class="add-options">
+        <div class="add-opt" onclick="App.addNode('video')">Video Node</div>
+        <div class="add-opt" onclick="App.addNode('question')">Question Node</div>
+        <div class="add-opt" onclick="App.addNode('end')">End Node</div>
+      </div>
+      <button class="add-btn" onclick="App.toggleAddMenu()">+</button>
+    </div>
+  </div>
+</div>
+
+<div class="modal" id="modal">
+  <div class="modal-content">
+    <div id="modalContent"></div>
+    <button class="btn secondary" style="margin-top:16px" onclick="App.closeModal()">Close</button>
+  </div>
+</div>
+
+<div class="status" id="status"></div>
+
+<script>
+const App = {
+  project: {
+    title: "My Scenario",
+    startNode: null,
+    nodes: [],
+    connections: [],
+    assets: { videos: [], images: [] }
+  },
+  
+  selectedNode: null,
+  dragging: null,
+  dragOffset: {x:0, y:0},
+  
+  init: function() {
+    var self = this;
+    document.getElementById('canvas').addEventListener('click', function(e) {
+      if(e.target.id === 'canvas') self.deselect();
+    });
+    
+    document.getElementById('projectTitle').addEventListener('input', function(e) {
+      self.project.title = e.target.value;
+    });
+    
+    document.addEventListener('keydown', function(e) {
+      if(e.key === 'Delete' && self.selectedNode) {
+        self.deleteNode(self.selectedNode);
+      }
+    });
+    
+    // Start with a video node
+    this.addNode('video', 100, 200);
+    this.updateCanvas();
+  },
+  
+  addNode: function(type, x, y) {
+    x = x || 200 + Math.random() * 400;
+    y = y || 100 + Math.random() * 300;
+    
+    var node = {
+      id: 'node_' + Date.now() + Math.random().toString(36).substr(2,4),
+      type: type,
+      x: x,
+      y: y,
+      title: type === 'video' ? 'Video Scene' : type === 'question' ? 'Question' : 'End',
+      
+      // Flexible content
+      video: null,
+      images: [],
+      text: '',
+      question: '',
+      choices: type === 'question' ? [
+        {id: 'c1', label: 'Choice 1', correct: true, target: null},
+        {id: 'c2', label: 'Choice 2', correct: false, target: null}
+      ] : [],
+      
+      // Timing
+      duration: 10,
+      cues: [],
+      
+      // Navigation
+      nextNode: null,
+      outcome: type === 'end' ? 'complete' : null
+    };
+    
+    this.project.nodes.push(node);
+    if(!this.project.startNode) this.project.startNode = node.id;
+    
+    this.createNodeElement(node);
+    this.updateCanvas();
+    return node;
+  },
+  
+  createNodeElement: function(node) {
+    var el = document.createElement('div');
+    el.className = 'node';
+    if(this.project.startNode === node.id) el.className += ' start';
+    el.id = node.id;
+    el.style.left = node.x + 'px';
+    el.style.top = node.y + 'px';
+    
+    // Thumbnail if video
+    var thumb = '';
+    if(node.video) {
+      var asset = this.project.assets.videos.find(function(v) { return v.id === node.video; });
+      if(asset && asset.thumb) thumb = '<div class="node-thumb" style="background-image:url(\'' + asset.thumb + '\')"></div>';
+    }
+    
+    // Content indicators
+    var chips = [];
+    if(node.video) chips.push('📹');
+    if(node.images.length) chips.push('🖼');
+    if(node.text) chips.push('📝');
+    if(node.question) chips.push('❓');
+    
+    var chipsHtml = chips.length ? '<div style="margin-top:4px">' + chips.join(' ') + '</div>' : '';
+    var startBadge = this.project.startNode === node.id ? '<div class="node-badges"><span class="badge">START</span></div>' : '';
+    
+    el.innerHTML = thumb +
+      '<div class="node-overlay">' +
+        '<div class="node-title">' + node.title + '</div>' +
+        '<div class="node-type">' + node.type + '</div>' +
+        chipsHtml +
+      '</div>' +
+      startBadge;
+    
+    var self = this;
+    el.addEventListener('mousedown', function(e) { self.startDrag(e, node); });
+    el.addEventListener('click', function(e) {
+      e.stopPropagation();
+      self.selectNode(node);
+    });
+    
+    document.getElementById('canvas').appendChild(el);
+  },
+  
+  selectNode: function(node) {
+    var nodes = document.querySelectorAll('.node');
+    for(var i = 0; i < nodes.length; i++) {
+      nodes[i].classList.remove('selected');
+    }
+    document.getElementById(node.id).classList.add('selected');
+    this.selectedNode = node;
+    this.showInspector(node);
+  },
+  
+  deselect: function() {
+    var nodes = document.querySelectorAll('.node');
+    for(var i = 0; i < nodes.length; i++) {
+      nodes[i].classList.remove('selected');
+    }
+    this.selectedNode = null;
+    document.getElementById('inspector').classList.remove('active');
+    document.getElementById('defaultView').style.display = 'block';
+  },
+  
+  showInspector: function(node) {
+    var inspector = document.getElementById('inspector');
+    document.getElementById('defaultView').style.display = 'none';
+    
+    var html = '';
+    
+    // Basic properties
+    html += '<div class="field-group">';
+    html += '<h3>' + node.type.charAt(0).toUpperCase() + node.type.slice(1) + ' Properties</h3>';
+    html += '<label>Title</label>';
+    html += '<input value="' + node.title + '" onchange="App.updateNode(\'title\', this.value)">';
+    
+    if(node.type !== 'end') {
+      html += '<label>Duration (seconds)</label>';
+      html += '<input type="number" value="' + node.duration + '" onchange="App.updateNode(\'duration\', this.value)">';
+    }
+    html += '</div>';
+    
+    // Media section for non-end nodes
+    if(node.type !== 'end') {
+      html += '<div class="field-group">';
+      html += '<h3>Media & Content</h3>';
+      
+      // Video selector
+      html += '<label>Video</label>';
+      html += '<select onchange="App.updateNode(\'video\', this.value)">';
+      html += '<option value="">No video</option>';
+      
+      for(var i = 0; i < this.project.assets.videos.length; i++) {
+        var v = this.project.assets.videos[i];
+        html += '<option value="' + v.id + '"' + (node.video === v.id ? ' selected' : '') + '>' + v.name + '</option>';
+      }
+      html += '</select>';
+      
+      // Image grid
+      html += '<label>Images</label>';
+      html += '<div class="media-grid">';
+      for(var j = 0; j < this.project.assets.images.length; j++) {
+        var img = this.project.assets.images[j];
+        var selected = node.images.indexOf(img.id) >= 0 ? ' selected' : '';
+        html += '<div class="media-item' + selected + '" onclick="App.toggleImage(\'' + img.id + '\')">';
+        html += '<img src="' + img.url + '">';
+        html += '</div>';
+      }
+      html += '</div>';
+      
+      // Text content
+      html += '<label>Text Content</label>';
+      html += '<textarea rows="3" onchange="App.updateNode(\'text\', this.value)">' + (node.text || '') + '</textarea>';
+      
+      // Question
+      html += '<label>Question</label>';
+      html += '<textarea rows="2" onchange="App.updateNode(\'question\', this.value)">' + (node.question || '') + '</textarea>';
+      html += '</div>';
+    }
+    
+    // Choices section
+    if(node.type === 'question' || node.question) {
+      html += '<div class="field-group">';
+      html += '<h3>Answer Choices</h3>';
+      html += '<div class="choices-list">';
+      
+      for(var k = 0; k < node.choices.length; k++) {
+        var c = node.choices[k];
+        html += '<div class="choice-item">';
+        html += '<input type="checkbox"' + (c.correct ? ' checked' : '') + ' onchange="App.updateChoice(' + k + ', \'correct\', this.checked)">';
+        html += '<input type="text" value="' + c.label + '" onchange="App.updateChoice(' + k + ', \'label\', this.value)">';
+        html += '<select onchange="App.updateChoice(' + k + ', \'target\', this.value)">';
+        html += '<option value="">→ Continue</option>';
+        
+        for(var m = 0; m < this.project.nodes.length; m++) {
+          var n = this.project.nodes[m];
+          if(n.id !== node.id) {
+            html += '<option value="' + n.id + '"' + (c.target === n.id ? ' selected' : '') + '>' + n.title + '</option>';
+          }
+        }
+        
+        html += '</select>';
+        html += '<button class="choice-remove" onclick="App.removeChoice(' + k + ')">×</button>';
+        html += '</div>';
+      }
+      
+      html += '</div>';
+      html += '<button class="btn secondary mini" style="width:100%;margin-top:8px" onclick="App.addChoice()">+ Add Choice</button>';
+      html += '</div>';
+    }
+    
+    // Timeline for video nodes
+    if(node.type === 'video' || node.video) {
+      html += '<div class="field-group">';
+      html += '<h3>Timeline Cues</h3>';
+      html += '<div class="timeline">';
+      html += '<div class="timeline-bar">';
+      
+      for(var p = 0; p < node.cues.length; p++) {
+        var cue = node.cues[p];
+        var pos = (cue.time / node.duration) * 100;
+        html += '<div class="cue-marker" style="left:' + pos + '%" title="' + cue.time + 's"></div>';
+      }
+      
+      html += '</div>';
+      html += '</div>';
+      html += '<button class="btn secondary mini" style="width:100%" onclick="App.addCue()">+ Add Cue Point</button>';
+      html += '</div>';
+    }
+    
+    // Navigation
+    if(node.type !== 'end') {
+      html += '<div class="field-group">';
+      html += '<h3>Navigation</h3>';
+      html += '<label>Next Node (default)</label>';
+      html += '<select onchange="App.updateNode(\'nextNode\', this.value)">';
+      html += '<option value="">None (use choices)</option>';
+      
+      for(var q = 0; q < this.project.nodes.length; q++) {
+        var nav = this.project.nodes[q];
+        if(nav.id !== node.id) {
+          html += '<option value="' + nav.id + '"' + (node.nextNode === nav.id ? ' selected' : '') + '>' + nav.title + '</option>';
+        }
+      }
+      
+      html += '</select>';
+      html += '</div>';
+    }
+    
+    // Actions
+    html += '<div class="quick-actions">';
+    html += '<button class="action-btn" onclick="App.duplicateNode()">Duplicate</button>';
+    html += '<button class="action-btn" onclick="App.deleteNode()">Delete</button>';
+    if(this.project.startNode !== node.id) {
+      html += '<button class="action-btn" onclick="App.setStart()">Set as Start</button>';
+    }
+    html += '</div>';
+    
+    inspector.innerHTML = html;
+    inspector.classList.add('active');
+  },
+  
+  updateNode: function(prop, value) {
+    if(!this.selectedNode) return;
+    this.selectedNode[prop] = prop === 'duration' ? parseInt(value) : value;
+    this.updateNodeElement(this.selectedNode);
+    this.updateCanvas();
+  },
+  
+  toggleImage: function(imgId) {
+    if(!this.selectedNode) return;
+    var idx = this.selectedNode.images.indexOf(imgId);
+    if(idx >= 0) {
+      this.selectedNode.images.splice(idx, 1);
+    } else {
+      this.selectedNode.images.push(imgId);
+    }
+    this.showInspector(this.selectedNode);
+  },
+  
+  updateChoice: function(idx, prop, value) {
+    if(!this.selectedNode || !this.selectedNode.choices[idx]) return;
+    this.selectedNode.choices[idx][prop] = prop === 'correct' ? value : value;
+    this.updateCanvas();
+  },
+  
+  addChoice: function() {
+    if(!this.selectedNode) return;
+    if(!this.selectedNode.choices) this.selectedNode.choices = [];
+    this.selectedNode.choices.push({
+      id: 'c' + Date.now(),
+      label: 'New Choice',
+      correct: false,
+      target: null
+    });
+    this.showInspector(this.selectedNode);
+  },
+  
+  removeChoice: function(idx) {
+    if(!this.selectedNode || !this.selectedNode.choices) return;
+    this.selectedNode.choices.splice(idx, 1);
+    this.showInspector(this.selectedNode);
+  },
+  
+  addCue: function() {
+    if(!this.selectedNode) return;
+    if(!this.selectedNode.cues) this.selectedNode.cues = [];
+    var time = Math.min(this.selectedNode.duration - 1, 
+                        (this.selectedNode.cues.length + 1) * 3);
+    this.selectedNode.cues.push({
+      id: 'cue' + Date.now(),
+      time: time,
+      action: 'pause'
+    });
+    this.showInspector(this.selectedNode);
+  },
+  
+  updateNodeElement: function(node) {
+    var old = document.getElementById(node.id);
+    if(old) old.remove();
+    this.createNodeElement(node);
+    if(this.selectedNode && this.selectedNode.id === node.id) {
+      document.getElementById(node.id).classList.add('selected');
+    }
+  },
+  
+  deleteNode: function() {
+    if(!this.selectedNode) return;
+    var id = this.selectedNode.id;
+    
+    // Remove from nodes
+    this.project.nodes = this.project.nodes.filter(function(n) { return n.id !== id; });
+    
+    // Clean up references
+    this.project.nodes.forEach(function(n) {
+      if(n.nextNode === id) n.nextNode = null;
+      if(n.choices) {
+        n.choices.forEach(function(c) {
+          if(c.target === id) c.target = null;
+        });
+      }
+    });
+    
+    // Remove element
+    var el = document.getElementById(id);
+    if(el) el.remove();
+    
+    // Update start if needed
+    if(this.project.startNode === id) {
+      this.project.startNode = this.project.nodes[0] ? this.project.nodes[0].id : null;
+    }
+    
+    this.deselect();
+    this.updateCanvas();
+  },
+  
+  setStart: function() {
+    if(!this.selectedNode) return;
+    this.project.startNode = this.selectedNode.id;
+    var nodes = document.querySelectorAll('.node');
+    for(var i = 0; i < nodes.length; i++) {
+      nodes[i].classList.remove('start');
+    }
+    document.getElementById(this.selectedNode.id).classList.add('start');
+    this.showInspector(this.selectedNode);
+  },
+  
+  duplicateNode: function() {
+    if(!this.selectedNode) return;
+    var copy = JSON.parse(JSON.stringify(this.selectedNode));
+    copy.id = 'node_' + Date.now() + Math.random().toString(36).substr(2,4);
+    copy.x += 50;
+    copy.y += 50;
+    copy.title += ' (Copy)';
+    this.project.nodes.push(copy);
+    this.createNodeElement(copy);
+    this.updateCanvas();
+  },
+  
+  // Dragging
+  startDrag: function(e, node) {
+    e.preventDefault();
+    this.dragging = node;
+    var rect = e.target.getBoundingClientRect();
+    this.dragOffset = {
+      x: e.clientX - rect.left,
+      y: e.clientY - rect.top
+    };
+    
+    var self = this;
+    var moveHandler = function(e) { self.onDrag(e); };
+    var upHandler = function() {
+      self.dragging = null;
+      document.removeEventListener('mousemove', moveHandler);
+      document.removeEventListener('mouseup', upHandler);
+    };
+    
+    document.addEventListener('mousemove', moveHandler);
+    document.addEventListener('mouseup', upHandler);
+  },
+  
+  onDrag: function(e) {
+    if(!this.dragging) return;
+    var canvas = document.getElementById('canvas').getBoundingClientRect();
+    this.dragging.x = e.clientX - canvas.left - this.dragOffset.x;
+    this.dragging.y = e.clientY - canvas.top - this.dragOffset.y;
+    
+    var el = document.getElementById(this.dragging.id);
+    el.style.left = this.dragging.x + 'px';
+    el.style.top = this.dragging.y + 'px';
+    
+    this.updateCanvas();
+  },
+  
+  // Canvas & Connections
+  updateCanvas: function() {
+    // Remove old connections
+    var oldConns = document.querySelectorAll('.connection');
+    for(var i = 0; i < oldConns.length; i++) {
+      oldConns[i].remove();
+    }
+    
+    // Draw new connections
+    var self = this;
+    this.project.nodes.forEach(function(node) {
+      // Next node connections
+      if(node.nextNode) {
+        self.drawConnection(node.id, node.nextNode, 'default');
+      }
+      
+      // Choice connections
+      if(node.choices) {
+        node.choices.forEach(function(choice) {
+          if(choice.target) {
+            self.drawConnection(node.id, choice.target, 
+                              choice.correct ? 'correct' : 'incorrect');
+          }
+        });
+      }
+    });
+  },
+  
+  drawConnection: function(fromId, toId, type) {
+    var from = document.getElementById(fromId);
+    var to = document.getElementById(toId);
+    if(!from || !to) return;
+    
+    var canvas = document.getElementById('canvas');
+    var rect = canvas.getBoundingClientRect();
+    
+    var fromRect = from.getBoundingClientRect();
+    var toRect = to.getBoundingClientRect();
+    
+    var x1 = fromRect.left - rect.left + fromRect.width/2;
+    var y1 = fromRect.top - rect.top + fromRect.height/2;
+    var x2 = toRect.left - rect.left + toRect.width/2;
+    var y2 = toRect.top - rect.top + toRect.height/2;
+    
+    var svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+    svg.className = 'connection ' + type;
+    svg.style.position = 'absolute';
+    svg.style.left = '0';
+    svg.style.top = '0';
+    svg.style.width = '100%';
+    svg.style.height = '100%';
+    
+    var path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+    var mx = (x1 + x2) / 2;
+    var my = (y1 + y2) / 2;
+    var d = 'M ' + x1 + ' ' + y1 + ' Q ' + mx + ' ' + y1 + ', ' + mx + ' ' + my + ' T ' + x2 + ' ' + y2;
+    path.setAttribute('d', d);
+    
+    svg.appendChild(path);
+    canvas.appendChild(svg);
+  },
+  
+  // Assets
+  addVideos: function(e) {
+    var self = this;
+    var files = Array.from(e.target.files);
+    
+    files.forEach(function(file) {
+      var url = URL.createObjectURL(file);
+      self.generateThumb(url).then(function(thumb) {
+        self.project.assets.videos.push({
+          id: 'v' + Date.now() + Math.random().toString(36).substr(2,4),
+          name: file.name,
+          file: file,
+          url: url,
+          thumb: thumb
+        });
+        self.updateAssetList();
+      });
+    });
+    
+    this.showStatus('Added ' + files.length + ' video(s)');
+  },
+  
+  addImages: function(e) {
+    var files = Array.from(e.target.files);
+    var self = this;
+    
+    files.forEach(function(file) {
+      var url = URL.createObjectURL(file);
+      self.project.assets.images.push({
+        id: 'i' + Date.now() + Math.random().toString(36).substr(2,4),
+        name: file.name,
+        file: file,
+        url: url
+      });
+    });
+    
+    this.updateAssetList();
+    this.showStatus('Added ' + files.length + ' image(s)');
+  },
+  
+  generateThumb: function(videoUrl) {
+    return new Promise(function(resolve) {
+      var video = document.createElement('video');
+      video.src = videoUrl;
+      video.currentTime = 1;
+      video.addEventListener('loadeddata', function() {
+        var canvas = document.createElement('canvas');
+        canvas.width = 320;
+        canvas.height = 180;
+        var ctx = canvas.getContext('2d');
+        ctx.drawImage(video, 0, 0, 320, 180);
+        resolve(canvas.toDataURL('image/jpeg', 0.5));
+      });
+      video.addEventListener('error', function() {
+        resolve(null);
+      });
+    });
+  },
+  
+  updateAssetList: function() {
+    var list = document.getElementById('assetList');
+    var vCount = this.project.assets.videos.length;
+    var iCount = this.project.assets.images.length;
+    list.innerHTML = vCount + ' video(s), ' + iCount + ' image(s)';
+  },
+  
+  // UI
+  toggleAddMenu: function() {
+    var opts = document.getElementById('addOptions');
+    opts.classList.toggle('show');
+  },
+  
+  showStatus: function(msg) {
+    var status = document.getElementById('status');
+    status.textContent = msg;
+    status.classList.add('show');
+    setTimeout(function() { status.classList.remove('show'); }, 3000);
+  },
+  
+  closeModal: function() {
+    document.getElementById('modal').classList.remove('show');
+  },
+  
+  // File Operations
+  save: function() {
+    var data = JSON.stringify(this.project, null, 2);
+    var blob = new Blob([data], {type: 'application/json'});
+    var a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = this.project.title.replace(/[^a-z0-9]/gi, '_') + '.lxr';
+    a.click();
+    this.showStatus('Project saved');
+  },
+  
+  load: function() {
+    document.getElementById('loader').click();
+  },
+  
+  loadFile: function(e) {
+    var file = e.target.files[0];
+    if(!file) return;
+    
+    var self = this;
+    var reader = new FileReader();
+    reader.onload = function(e) {
+      try {
+        self.project = JSON.parse(e.target.result);
+        document.getElementById('projectTitle').value = self.project.title;
+        
+        // Rebuild canvas
+        document.getElementById('canvas').innerHTML = '';
+        self.project.nodes.forEach(function(node) {
+          self.createNodeElement(node);
+        });
+        self.updateCanvas();
+        self.deselect();
+        self.showStatus('Project loaded');
+      } catch(err) {
+        alert('Invalid project file');
+      }
+    };
+    reader.readAsText(file);
+  },
+  
+  preview: function() {
+    // Simple preview
+    var modal = document.getElementById('modal');
+    var content = document.getElementById('modalContent');
+    
+    var startNode = this.project.nodes.find(function(n) { 
+      return n.id === App.project.startNode; 
+    });
+    
+    if(!startNode) {
+      content.innerHTML = '<p>No start node set</p>';
+    } else {
+      var nodeList = this.project.nodes.map(function(n) { return n.title; }).join(' → ');
+      content.innerHTML = 
+        '<h2>Preview: ' + this.project.title + '</h2>' +
+        '<div style="margin-top:16px">' +
+        '<strong>Start:</strong> ' + startNode.title + '<br>' +
+        '<strong>Nodes:</strong> ' + this.project.nodes.length + '<br>' +
+        '<strong>Flow:</strong> ' + nodeList +
+        '</div>';
+    }
+    
+    modal.classList.add('show');
+  },
+  
+  export: function() {
+    var self = this;
+    var zip = new JSZip();
+    
+    // Generate WebXR HTML
+    var html = this.generateWebXR();
+    zip.file('index.html', html);
+    
+    // Add assets
+    var assetsFolder = zip.folder('assets');
+    this.project.assets.videos.forEach(function(video) {
+      if(video.file) assetsFolder.file(video.name, video.file);
+    });
+    this.project.assets.images.forEach(function(img) {
+      if(img.file) assetsFolder.file(img.name, img.file);
+    });
+    
+    // Generate and download
+    zip.generateAsync({type: 'blob'}).then(function(blob) {
+      var a = document.createElement('a');
+      a.href = URL.createObjectURL(blob);
+      a.download = self.project.title.replace(/[^a-z0-9]/gi, '_') + '_webxr.zip';
+      a.click();
+      self.showStatus('WebXR package exported');
+    });
+  },
+  
+  generateWebXR: function() {
+    var videoAssets = this.project.assets.videos.map(function(v) {
+      return '<video id="' + v.id + '" src="assets/' + v.name + '" crossorigin></video>';
+    }).join('\n      ');
+    
+    var imageAssets = this.project.assets.images.map(function(i) {
+      return '<img id="' + i.id + '" src="assets/' + i.name + '" crossorigin>';
+    }).join('\n      ');
+    
+    return '<!DOCTYPE html>\n' +
+      '<html>\n' +
+      '<head>\n' +
+      '  <meta charset="utf-8">\n' +
+      '  <title>' + this.project.title + '</title>\n' +
+      '  <script src="https://aframe.io/releases/1.4.0/aframe.min.js"></' + 'script>\n' +
+      '</head>\n' +
+      '<body>\n' +
+      '  <a-scene>\n' +
+      '    <a-assets>\n' +
+      '      ' + videoAssets + '\n' +
+      '      ' + imageAssets + '\n' +
+      '    </a-assets>\n' +
+      '    \n' +
+      '    <a-sky id="sky"></a-sky>\n' +
+      '    <a-camera>\n' +
+      '      <a-cursor></a-cursor>\n' +
+      '    </a-camera>\n' +
+      '    \n' +
+      '    <!-- Flow logic would go here -->\n' +
+      '    <script>\n' +
+      '      const flow = ' + JSON.stringify(this.project) + ';\n' +
+      '      // WebXR implementation\n' +
+      '      console.log("LærbarXR Scene Loaded", flow);\n' +
+      '    </' + 'script>\n' +
+      '  </a-scene>\n' +
+      '</body>\n' +
+      '</html>';
+  }
+};
+
+// Initialize
+window.addEventListener('DOMContentLoaded', function() { App.init(); });
+</script>
+</body>
+</html>
